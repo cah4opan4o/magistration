@@ -24,6 +24,7 @@ function [ber, nBitErr, nBit] = calc_ber(bTx, bRx)
 % Приведение к векторам-столбцам и контроль размеров.
 bTx = bTx(:);
 bRx = bRx(:);
+assert(numel(bTx)==numel(bRx),'Длины битовых последовательностей различаются.');
 nBit = numel(bTx);
 
 if nBit == 0

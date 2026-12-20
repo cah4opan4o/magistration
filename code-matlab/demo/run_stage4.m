@@ -11,7 +11,7 @@ function run_stage4(varargin)
 %       lmmse1d    - полный частотный 1D-LMMSE (без временной фильтрации) [К2/К7]
 %       wiener2d   - полный 2D-Wiener фильтр (время+частота)              [К8]
 %       cascade2x1d- каскадная 2x1D: частотный 1D-LMMSE затем временной
-%                    1D-Wiener                                            [К8 ур.(46)]
+%                    1D-Wiener                                            [дайджест (46), источник К8]
 %
 %   Канал: Jakes по времени (r_t=J0, [К3/К7]) + непрерывный эксп. PDP по
 %   частоте (r_f, [К7 ур.(18)]), continuousDelay=true. Пилоты равномерные
@@ -59,8 +59,7 @@ if fDnorm >= 0.5
     error('RUN_STAGE4: fDnorm=%g >= 0.5 нарушает условие выборки по времени.', fDnorm);
 end
 
-tauRms = 1;
-if isfield(cfg, 'tauRms'), tauRms = cfg.tauRms; end
+tauRms = delay_samples(cfg);
 
 winTime = 2;
 if isfield(cfg, 'winTime'), winTime = cfg.winTime; end
@@ -75,19 +74,13 @@ cfg.fDnorm = fDnorm;
 if mod(N, numPilots) ~= 0
     error('RUN_STAGE4: numPilots=%d должен делить N=%d.', numPilots, N);
 end
-pilotIdx = 1 : (N/numPilots) : N;
+pilotIdx = comb_indices(N,numPilots);
 Xp       = ones(numPilots, 1);
 dataIdx  = setdiff(1:N, pilotIdx);
 nDataBitPerSym = numel(dataIdx) * k;
 tauRmsNorm = tauRms / N;
 
-% Константа созвездия beta (К2 ур.(21)): QPSK/BPSK=1, 16-QAM=17/9.
-switch M
-    case 2,  beta = 1;
-    case 4,  beta = 1;
-    case 16, beta = 17/9;
-    otherwise, beta = 1;
-end
+beta = 1; % Единичные пилоты независимо от созвездия данных.
 
 % Имена методов.
 methods = {'linear','dft','lmmse1d','wiener2d','cascade2x1d'};
@@ -202,7 +195,7 @@ for m = 1:nMet
     semilogy(snrDb, berAll(m,:), [col{m} '-' mk{m}], 'LineWidth', 1.2); hold on;
 end
 grid on; xlabel('Es/N0, дБ'); ylabel('BER');
-legend([{'AWGN (теор.)'}, methods], 'Location', 'southwest');
+legend([{awgn_label(M)}, methods], 'Location', 'southwest');
 
 % 5.3 Временной профиль NMSE (подв.: 2D-Wiener сглаживает по времени).
 if nSymbols > 30

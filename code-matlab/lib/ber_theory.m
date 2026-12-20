@@ -40,6 +40,8 @@ switch M
         ber = qfunc(sqrt(snr));
 
     case 16  % 16-QAM - численный эталон через демодулятор (см. выше)
+        initialState = rng;
+        restore = onCleanup(@() rng(initialState));
         rng(0);                       % воспроизводимость
         nSym = 5e5;                   % число символов Монте-Карло
         bTx  = randi([0 1], k*nSym, 1);

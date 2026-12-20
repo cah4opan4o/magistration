@@ -48,11 +48,11 @@ switch M, case {2,4}, beta=1; case 16, beta=17/9; otherwise, beta=1; end
 % ------------------------------------------------------------------
 fprintf('=== A. Профиль ранга SVD-LMMSE (pilot-only) ===\n');
 cfg = cfg0; cfg.nSymbols = nSymbols; cfg.continuousDelay = true;
-cfg.tauRms = 2; cfg.numPaths = 6;
+cfg.tauRmsSamples = 2; cfg.numPaths = 6;
 Np = cfg.numPilots;
 pIdx = round(1 + (0:Np-1)*(N-1)/(Np-1));
 dIdx = setdiff(1:N, pIdx);
-tauN = cfg.tauRms/N;
+tauN = cfg.tauRmsSamples/N;
 Rpp  = channel_cov_freq(N, tauN, 'idx', pIdx);
 
 snrA = [0 8 16];
@@ -116,7 +116,7 @@ fprintf('=== C. Влияние tauRms (comb-LMMSE vs LS) ===\n');
 trSet = [1 2 4];
 nmseC = zeros(numel(trSet), 2, numel(snrDb));
 for vi = 1:numel(trSet)
-    cfi = cfg; cfi.tauRms = trSet(vi); cfi.numPilots = 8;
+    cfi = cfg; cfi.tauRmsSamples = trSet(vi); cfi.numPilots = 8;
     tauNv = trSet(vi)/N;
     pIdxV = round(1 + (0:7)*(N-1)/7); dIdxV = setdiff(1:N, pIdxV);
     for r = 1:numReal
@@ -142,7 +142,7 @@ end
 % ------------------------------------------------------------------
 % D. Согласованность модели ковариации
 % ------------------------------------------------------------------
-fprintf('=== D. Согласованность модели ковариации (tauRms=%.0f) ===\n', cfg.tauRms);
+fprintf('=== D. Согласованность модели ковариации (tauRms=%.0f) ===\n', cfg.tauRmsSamples);
 cfi = cfg; cfi.nSymbols = 8000; H = channel_gen_fading(cfi);
 Rmeas = (H*H')/size(H,2);
 R0    = mean(abs(diag(Rmeas, 0)));
@@ -150,7 +150,7 @@ kVec = 0:min(N-1,20);
 rMeas = zeros(1,numel(kVec)); rModel = zeros(1,numel(kVec));
 for d = 1:numel(kVec)
     rMeas(d)  = mean(abs(diag(Rmeas, kVec(d)))) / R0;
-    rModel(d) = abs(1/(1 + 1j*2*pi*(cfg.tauRms/N)*kVec(d)));   % |r_f[k]|
+    rModel(d) = abs(1/(1 + 1j*2*pi*(cfg.tauRmsSamples/N)*kVec(d)));   % |r_f[k]|
 end
 agree = max(abs(rMeas - rModel)./max(rModel,eps));
 fprintf('  макс.лаг=%d, отн.макс.рассогласование=%.3f\n', numel(kVec), agree);

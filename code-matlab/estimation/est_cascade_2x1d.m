@@ -1,5 +1,5 @@
 function Hest = est_cascade_2x1d(Hls_p, pilotIdx, fDnorm, tauRmsNorm, snrLinear, beta, varargin)
-%EST_CASCADE_2X1D  Каскадная 2x1D Wiener-фильтрация [К8 ур.(46)].
+%EST_CASCADE_2X1D  Каскадная 2x1D Wiener-фильтрация [дайджест (46), источник К8].
 %
 %   Hest = est_cascade_2x1d(Hls_p, pilotIdx, fDnorm, tauRmsNorm, snrLinear, beta)
 %   Hest = est_cascade_2x1d(..., 'targetIdx', tIdx)
@@ -21,12 +21,12 @@ function Hest = est_cascade_2x1d(Hls_p, pilotIdx, fDnorm, tauRmsNorm, snrLinear,
 %   Выход:
 %     Hest - каскадная оценка, размер numTarget x Lsym.
 %
-%   Алгоритм (К8 ур.(46), [OFDM Digest п.3.6]):
+%   Алгоритм (дайджест (46), источник К8, [OFDM Digest п.3.6]):
 %     1-й проход (частота):       z_f = A_f * r_raw  на каждом символе -
 %        частотный 1D-LMMSE из пилотов (см. est_lmmse, К7 P6.2).
 %     2-й проход (время):         Hhat = w_t^T * z_f  на каждой поднесущей -
 %        временной 1D-Wiener с ковариацией r_t[dm]=J0(2*pi*fDnorm*dm) (К3).
-%     Задача факторных весов решается как (К8 ур.(46)):
+%     Задача факторных весов решается как (дайджест (46), источник К8):
 %        R_zfzf = A_f * Phi_raw * A_f^H,   R_Ha_zf = theta_a^T * A_f^H,
 %        w_t^T R_zfzf = R_Ha_zf.
 %     Здесь эквивалентно: после частотного прохода шум сглаживается и
@@ -67,6 +67,8 @@ while iArg <= nargin
             error('EST_CASCADE_2X1D: неизвестная опция %s.', varargin{iArg-6});
     end
 end
+validateattributes(winTime,{'numeric'},{'scalar','nonnegative','integer'});
+assert(Lsym>=2*winTime+1,'Число символов меньше длины окна фильтра.');
 Ntar = numel(targetIdx);
 N    = max([pilotIdx(:); targetIdx(:)]);   % число поднесущих
 

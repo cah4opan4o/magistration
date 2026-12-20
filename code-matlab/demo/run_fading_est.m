@@ -6,7 +6,7 @@ function run_fading_est(varargin)
 %
 %   Сравнение оценщиков канала в многолучевом Rayleigh-канале:
 %     - Истинный канал (опорная кривая, известная H).
-%     - LS на пилотах + линейная интерполяция (К9 ур.(17)).
+%     - LS на пилотах + линейная интерполяция (дайджест (17), К9 (18)).
 %     - LS на пилотах + линейная интерполяция + DFT-отсечение (К7 ур.(33)).
 %   Эквалайзер - ZF или MMSE (К7 ур.(56)).
 %
@@ -186,7 +186,7 @@ semilogy(snrDb, berAwgn, 'k--', 'LineWidth',1.2); hold on;
 semilogy(snrDb, berIdeal, 'k-', 'LineWidth',1.8);
 semilogy(snrDb, berLin, 'b-o', snrDb, berDft, 'r-s'); grid on;
 xlabel('Es/N0, дБ'); ylabel('BER'); title('BER в многолучевом канале');
-legend('AWGN (теор.)','истинный канал','LS+linear','LS+linear+DFT','Location','southwest');
+legend(awgn_label(M),'истинный канал','LS+linear','LS+linear+DFT','Location','southwest');
 
 % 4.4 Созвездия оценщиков.
 figure('Name', 'Этап 1: созвездия');

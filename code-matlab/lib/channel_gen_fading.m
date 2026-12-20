@@ -10,7 +10,7 @@ function H = channel_gen_fading(cfg)
 %           Ncp      - длина CP (максимально достижимые задержки <= Ncp).
 %           numPaths - число лучей (по умолчанию 4).
 %           pdpType  - 'exp' (экспоненциальный PDP) или 'uni' (равномерный).
-%           tauRms   - RMS разброс задержек (для 'exp'), в отсчётах.
+%           tauRmsSamples - RMS разброс задержек (для 'exp'), в отсчётах.
 %           fDnorm   - нормированный допплер f_Dmax*T_sym* (по умолч. 1e-3).
 %           continuousDelay - false (по умолч.): задержки дискретные
 %                      (0..Ncp-1), как на Этапе 1; true: задержки
@@ -78,8 +78,7 @@ if numPaths > Ncp + 1
 end
 
 if strcmpi(pdpType, 'exp')
-    tauRms = 1;
-    if isfield(cfg, 'tauRms'), tauRms = cfg.tauRms; end
+    tauRms = delay_samples(cfg);
     if contDelay
         % Непрерывные экспоненциальные задержки со средним tauRms
         % (в отсчётах). Эмпирическая частотная корреляция тогда согласована
@@ -112,30 +111,29 @@ p = p / sum(p);
 if contDelay
     % Непрерывные задержки: частотный отклик строится напрямую как
     %   H[k] = sum_i sqrt(p_i) * gamma_i[m] * exp(-j*2*pi*k*tau_i/N).
-    % Ковариация E[H[k]H*[k+d]] = sum_i p_i exp(-j*2*pi*d*tau_i/N)
+    % Ковариация E[H[k+d]H*[k]] = sum_i p_i exp(-j*2*pi*d*tau_i/N)
     % согласована с моделью LMMSE (К7 ур.(18)) для непрерывного PDP.
     H = zeros(nSym, N);
     kvec = (0:N-1).';
     for i = 1:numPaths
-        z  = gen_jakes_process(nSym, fDnorm);       % nSym x 1, CN(0,1)
+        z  = gen_jakes_process(nSym, fDnorm, 4, nOsc);       % nSym x 1, CN(0,1)
         col = exp(-1j*2*pi*kvec*delayS(i)/N).';     % 1 x N
         H  = H + sqrt(p(i)) * bsxfun(@times, z, col);    % nSym x N
     end
-    % Нормировка по поднесущим: E|H[k]|^2 ~ 1 (средн. по поднесущим).
-    H = H ./ sqrt(mean(abs(H).^2, 2));
+    % Сохраняем случайную амплитуду. Единичная мощность задана в среднем.
     H = H.';                       % перевод в N x nSymbols
     return;
 end
 
-% --- (Дискретные задержки) Импульсный отклик: Ncp x nSym --------------
-hTime = zeros(Ncp, nSym);
+% --- (Дискретные задержки) Импульсный отклик: N x nSym --------------
+hTime = zeros(N, nSym);
 for i = 1:numPaths
-    z = gen_jakes_process(nSym, fDnorm);
+    z = gen_jakes_process(nSym, fDnorm, 4, nOsc);
     hTime(delayS(i)+1, :) = hTime(delayS(i)+1, :) + sqrt(p(i)) * z.';
 end
 
 % --- Частотный отклик (неунитарный DFT, E|H|^2 ~ 1) -------------------
-hFull = [hTime; zeros(N - Ncp, nSym)];
+hFull = hTime;
 H     = fft(hFull, N, 1);
 
 end

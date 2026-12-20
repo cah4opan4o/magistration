@@ -8,7 +8,7 @@ WSSUS-канала $C_H[\Delta m,\Delta k] = r_t[\Delta m]\, r_f[\Delta k]$.
 Лучший по качеству согласованный метод в работе.
 
 - Файл реализации: `code-matlab/estimation/est_2d_wiener.m`
-- Формулы: К8 ур.(39–45), К8 ур.(43) Wiener-Hopf
+- Формулы: дайджест (39–45), источник К8, дайджест (43), К8 (6–9) Wiener-Hopf
 - Вспомогательные: `lib/channel_cov_time.m`, `lib/channel_cov_freq.m`
 
 ## Содержание

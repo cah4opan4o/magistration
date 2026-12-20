@@ -27,7 +27,7 @@ function Hest = est_2d_wiener(Hls_p, pilotIdx, fDnorm, tauRmsNorm, snrLinear, va
 %         C_H[dm,dk] = r_t[dm] * r_f[dk],
 %         r_t[dm] = J0(2*pi*fDnorm*dm)                      (К3 ур.(47)),
 %         r_f[dk] = 1/(1 + j*2*pi*tauRmsNorm*dk)            (К7 ур.(18)).
-%     Для каждой целевой позиции a=(m,k) строится (К8 ур.(43)):
+%     Для каждой целевой позиции a=(m,k) строится (дайджест (43), К8 (6–9)):
 %         theta_i      = C_H[m-m_i, k-k_i],                   (цель->пилот)
 %         Phi_ij       = C_H[m_i-m_j, k_i-k_j] + (N0/Es)*delta_ij,
 %         w_a^T = theta^T * Phi^{-1},    Hhat_a = w_a^T * r.
@@ -72,10 +72,12 @@ while iArg <= nargin
             error('EST_2D_WIENER: неизвестная опция %s.', varargin{iArg-5});
         end
 end
+validateattributes(winTime,{'numeric'},{'scalar','nonnegative','integer'});
+assert(Lsym>=2*winTime+1,'Число символов меньше длины окна фильтра.');
 Ntar = numel(targetIdx);
 N    = max([pilotIdx(:); targetIdx(:)]);   % число поднесущих (для ковариаций)
 
-lam = 1 / max(snrLinear, eps);          % (N0/Es) в единицах ковариации (К8 ур.(43)).
+lam = 1 / max(snrLinear, eps);          % (N0/Es) в единицах ковариации (дайджест (43), К8 (6–9)).
 
 % ---------------------------------------------------------------
 % Геометрия окна пилотов
@@ -104,7 +106,7 @@ Rt_tt = channel_cov_time(fDnorm, 'idx', mOff);                % Nt x Nt
 % r_t от целевого символа (лаг цель->пилот = -mOff) - вектор значений.
 rt    = besselj(0, 2 * pi * fDnorm * (-mOff));                 % Nt x 1 (К3 ур.(47))
 
-% Полная ковариация наблюдений (К8 ур.(43)): Phi = R_t kron R_f + (N0/Es) I.
+% Полная ковариация наблюдений (дайджест (43), К8 (6–9)): Phi = R_t kron R_f + (N0/Es) I.
 Phi = kron(Rt_tt, Rf_pp) + lam * eye(Q);
 
 % Решение через Холецкого (Hermitian PD).

@@ -6,11 +6,11 @@ function run_stage3(varargin)
 %
 %   Сравнение интерполяторов LS-оценок канала на равномерных comb-пилотах
 %   (набор методов Этапа 3):
-%       linear   - линейная            (К9 ур.(17))
-%       quad     - квадратичная        (К9 ур.(35))
-%       spline   - кубический сплайн   (К7 P6.3, К9 ур.(37))
+%       linear   - линейная            (дайджест (17), К9 (18))
+%       quad     - квадратичная        (дайджест (35), К9 (18–19))
+%       spline   - кубический сплайн   (К7 P6.3, дайджест (37), К7, программа 6.3)
 %       dft      - DFT (sinc)          (К9 ур.(38))
-%       fir      - низкочастотный FIR  (К9 ур.(36))
+%       fir      - низкочастотный FIR  (дайджест (36), К9 §V)
 %   В качестве эталонов: истинный канал (известная H) и AWGN-теория.
 %
 %   Канал: непрерывный экспоненциальный PDP (continuousDelay), как на Этапе 2.
@@ -57,14 +57,13 @@ if isfield(cfg, 'numReal'), numReal = cfg.numReal; end
 if ~isfield(cfg, 'continuousDelay') || isempty(cfg.continuousDelay)
     cfg.continuousDelay = true;
 end
-tauRms = 1;
-if isfield(cfg, 'tauRms'), tauRms = cfg.tauRms; end
+tauRms = delay_samples(cfg);
 
 % Равномерные пилоты (шаг L), numPilots делит N.
 if mod(N, numPilots) ~= 0
     error('RUN_STAGE3: numPilots=%d должен делить N=%d.', numPilots, N);
 end
-pilotIdx = 1 : (N/numPilots) : N;
+pilotIdx = comb_indices(N,numPilots);
 Xp       = ones(numPilots, 1);
 dataIdx  = setdiff(1:N, pilotIdx);
 nDataBitPerSym = numel(dataIdx) * k;
@@ -189,7 +188,7 @@ for m = 1:nMet
     semilogy(snrDb, berAll(m,:), [col{m} '-' mk{m}], 'LineWidth', 1.2); hold on;
 end
 grid on; xlabel('Es/N0, дБ'); ylabel('BER'); title('BER интерполяторов (Этап 3)');
-legend([{'AWGN (теор.)'}, methods], 'Location', 'southwest');
+legend([{awgn_label(M)}, methods], 'Location', 'southwest');
 
 % 5.3 Сравнение АЧХ на одном символе (linear vs spline vs dft vs fir).
 HeHist = cell(nMet,1);

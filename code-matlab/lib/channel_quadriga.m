@@ -13,7 +13,7 @@ function [H, info] = channel_quadriga(varargin)
 %   что соответствует допущению "без ISI" классической OFDM-обработки).
 %
 %   Физический масштаб задаётся полосой bw (Гц):
-%     Tsample = 1/bw, Tsym = N*Tsample, CP_sec = Ncp*Tsample.
+%     Tsample = 1/bw, Tsym = (N+Ncp)*Tsample, CP_sec = Ncp*Tsample.
 %   Задержка QuaDRiGa (c) -> отсчёт: l = round(delay_s / Tsample).
 %
 %   Выход info (для согласованных оценщиков):
@@ -68,12 +68,15 @@ for i = 1:2:length(varargin)
 end
 
 Tsample = 1/bw;
-Tsym    = N*Tsample;
+initialState = rng;
+restore = onCleanup(@() rng(initialState));
+rng(seed);
+Tsym    = (N+Ncp)*Tsample;
 CP_sec  = Ncp*Tsample;
 
 % Физическая длина трека: скорость за nSymbols символов.
 if isempty(trackLen)
-    trackLen = speed * nSymbols * Tsym;   % метров, если скорость задана в м/с
+    trackLen = speed * (nSymbols-1) * Tsym;   % метров, если скорость задана в м/с
 end
 
 % Допплер по скорости.
@@ -91,12 +94,12 @@ simpar.show_progress_bars = 0;
 % Layout: 1 Tx (BS), 1 Rx (MS).
 l = qd_layout( simpar );
 l.tx_position = [0; 0; 25];         % БС
-l.rx_position = [80; 0; 1.5];       % MS (дальность 80 м)
-
-tr = qd_track('linear', trackLen, 0);   % прямолинейный трек, восток
-tr.set_speed( speed );                  % м/с
-tr.no_snapshots = nSymbols;             % один OFDM-символ на снапшот
+tr = qd_track;
+tr.initial_position = [80;0;1.5];
+tr.positions = [linspace(0,trackLen,nSymbols); zeros(2,nSymbols)];
+tr.calc_orientation;
 l.rx_track = tr;
+assert(norm(l.rx_position-[80;0;1.5])<1e-8,'Смещение начала траектории.');
 
 l.set_scenario( scenario );
 
@@ -115,6 +118,9 @@ Delay = c.delay;    % [Path,Snapshot] (с)
 % Приведение задержек к началу (минимальная задержка -> 0) —
 % остаточный фазовый наклон в частотном отклике компенсируется LOS-путём,
 % что согласуется с обработкой OFDM на приёмной стороне.
+assert(nSnap==nSymbols,'Число снимков QuaDRiGa не соответствует nSymbols.');
+info.positions = tr.positions + tr.initial_position;
+info.seed = seed;
 D = zeros(nPath, nSnap);
 for s = 1:nSnap
     D(:,s) = Delay(:, s);

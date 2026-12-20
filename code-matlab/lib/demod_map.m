@@ -26,7 +26,7 @@ k  = log2(M);
 
 switch M
     case 2
-        bits = double(syms(:) >= 0);
+        bits = double(real(syms) >= 0);
 
     case 4
         b0 = real(syms) >= 0;   % N x L (бит0 = знак Re)

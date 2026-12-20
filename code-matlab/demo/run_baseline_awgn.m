@@ -51,6 +51,9 @@ nBitsPerSym = N * k;              % бит в одном OFDM-символе (в
 % ---------------------------------------------------------------------
 % 2. Прогон по SNR
 % ---------------------------------------------------------------------
+if ~isfield(cfg,'seed'), cfg.seed=0; end
+rng(cfg.seed);
+counts = zeros(numel(snrDb),2);
 berSim  = zeros(size(snrDb));
 berRef  = ber_theory(snrDb, M);
 
@@ -80,7 +83,7 @@ for s = 1:numel(snrDb)
         % --- Эквалайзер при идеальном канале H=1 (Этап 0) ---
         Hest  = ones(N, 1);
         if cfg.useMMSE
-            xe = equalize_mmse(Y, Hest, sigma2);
+            xe = equalize_mmse(Y, Hest, sigma2)*(1+sigma2); % единичное усиление перед решением QAM
         else
             xe = equalize_zf(Y, Hest);
         end
@@ -96,6 +99,7 @@ for s = 1:numel(snrDb)
     end
 
     berSim(s) = nErr / nTot;
+    counts(s,:) = [nErr nTot];
 end
 
 % ---------------------------------------------------------------------
@@ -107,15 +111,19 @@ semilogy(snrDb, berSim, 'ro-', 'LineWidth', 1.2, 'MarkerSize', 5);
 grid on;
 xlabel('Es/N0, дБ'); ylabel('BER');
 title(sprintf('Калибровка AWGN, M=%d', M));
-legend('теория', 'симуляция', 'Location', 'southwest');
+legend(awgn_label(M), 'симуляция', 'Location', 'southwest');
 
 % Созвездие после идеального эквалайзера.
 plot_constellation(symsPlot, M, sprintf('Созвездие на Es/N0=%.0f дБ', snrPlotDb));
 
 fprintf('M=%d, N=%d, Ncp=%d\n', M, N, Ncp);
-fprintf('  Es/N0 [дБ]    BER (sim)    BER (theory)\n');
+fprintf('  Es/N0 [дБ]    BER (sim)    BER (AWGN)   ошибки / биты\n');
 for s = 1:numel(snrDb)
-    fprintf('  %6.1f     %10.3e   %10.3e\n', snrDb(s), berSim(s), berRef(s));
+    fprintf('  %6.1f     %10.3e   %10.3e  %d / %d', snrDb(s), berSim(s), berRef(s),counts(s,:));
+    if counts(s,1)==0
+        fprintf('  верхняя 95%% граница (независимые биты): %.3g',-expm1(log(0.05)/counts(s,2)));
+    end
+    fprintf('\n');
 end
 
 end

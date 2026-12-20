@@ -6,7 +6,7 @@ function [C, diagH, ICIpow] = channel_gen_tv(cfg)
 %
 %   Вход:
 %     cfg - struct параметров (см. cfg_default). Используемые поля:
-%           N, nSymbols, Ncp, tauRms, fDnorm, numPaths, continuousDelay.
+%           N, nSymbols, Ncp, tauRmsSamples, fDnorm, numPaths, continuousDelay.
 %           continuousDelay=true (по умолчанию в этом модуле), чтобы частотная
 %           ковариация совпадала с моделями LMMSE/2D (К7 ур.(18)).
 %
@@ -26,7 +26,7 @@ function [C, diagH, ICIpow] = channel_gen_tv(cfg)
 %     Импульсный отклик меняется ОТ ОТСЧЁТА К ОТСЧЁТУ внутри символа:
 %         h_m[n,l] = sum_i sqrt(p_i) gamma_i[m,n] delta(l - tau_i),
 %     где gamma_i[m,n] - Jakes-процесс на ВЫБОРОЧНОЙ сетке с нормированным
-%     допплером fDnorm/N (N отсчётов в символе): r[dn] = J0(2*pi*fDnorm*dn/N).
+%     допплером fDnorm/(N+Ncp) (N отсчётов в символе): r[dn] = J0(2*pi*fDnorm*dn/(N+Ncp)).
 %     При приёме (унитарный DFT, К6 ур.(8)):
 %         Y_m[k] = sum_{k'} C_m[k,k'] X_m[k'] + W_m[k],
 %         C_m[k,k'] = (1/N) sum_{n} sum_{l} h_m[n,l]
@@ -54,7 +54,7 @@ function [C, diagH, ICIpow] = channel_gen_tv(cfg)
 N    = cfg.N;
 nSym = cfg.nSymbols;
 Ncp  = cfg.Ncp;
-tauRms = 1;             if isfield(cfg,'tauRms'), tauRms=cfg.tauRms; end
+tauRms = delay_samples(cfg);
 fDnorm = 1e-3;          if isfield(cfg,'fDnorm'), fDnorm=cfg.fDnorm; end
 numPaths = 4;           if isfield(cfg,'numPaths'), numPaths=cfg.numPaths; end
 
@@ -71,12 +71,14 @@ p      = p / sum(p);
 sp     = sqrt(p(:));                       % numPaths x 1
 
 % ---------------------------------------------------------------
-% Выборочные Jakes-лучи gamma_i[m,n] (длина nSym*N, шаг fDnorm/N)
+% Выборочные Jakes-лучи gamma_i[m,n] (длина nSym*(N+Ncp), шаг fDnorm/(N+Ncp))
 % ---------------------------------------------------------------
-fDs = fDnorm / N;                          % допплер на один временной отсчёт
-GammaAll = zeros(numPaths, nSym * N);
+% fDnorm относится к периоду с CP. Между блоками пропускаем CP.
+stride = N+Ncp;
+fDs = fDnorm / stride;
+GammaAll = zeros(numPaths, nSym * stride);
 for i = 1:numPaths
-    GammaAll(i,:) = gen_jakes_process(nSym * N, fDs).';
+    GammaAll(i,:) = gen_jakes_process(nSym * stride, fDs).';
 end
 
 % ---------------------------------------------------------------
@@ -85,7 +87,7 @@ end
 C = zeros(N, N, nSym);
 kvec = (0:N-1);                            % индексы поднесущих
 for m = 1:nSym
-    seg = ( (m-1)*N + 1 ) : ( m*N );       % отсчёты полезной части символа m
+    seg = (m-1)*stride + Ncp + (1:N);       % отсчёты полезной части символа m
     % h[l,n]: размер L x N. Строим через лучевые вклады на позициях tau_i.
     % Hf[k',n] = sum_i sqrt(p_i) gamma_i[m,n] exp(-j2pi k' tau_i / N).
     Hf = zeros(N, N);
@@ -97,7 +99,7 @@ for m = 1:nSym
     % A[k',n] = Hf[k',n] * exp(j2pi k' n / N)
     A = Hf .* exp(1j * 2 * pi * kvec.' * (0:N-1) / N);      % N x N
     Ck = fft(A.', [], 1) / N;              % k x k'  (rows=приём, cols=передача)
-    C(:,:,m) = Ck.';
+    C(:,:,m) = Ck; % FFT по времени уже даёт выходные частоты по строкам.
 end
 
 % ---------------------------------------------------------------

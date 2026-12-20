@@ -8,22 +8,11 @@ function run_stage6(varargin)
 %   C_m[k,k'] (К6 ур.(7)); при статичном канале C диагональна, ICI=0.
 %   Четыре исследования Этапа 6:
 %
-%   [1] SIR(fDnorm, tauRms): рост ICI-мощности с допплером и разбросом
-%       задержек. SIR = Psig/Pici - верхний предел достижимого SNR оценки
-%       диагонального канала (неустранимая ошибка-пол).
-%
-%   [2] NMSE(SNR) оценщиков на быстрых каналах: LS, 1D-LMMSE, 2D-Wiener
-%       оценивают диагональный отклик diag(C). Показано, что с ростом SNR
-%       NMSE НЕ стремится к 0, а насыщается на ICI-поле ~1/SIR - принципиальная
-%       неустранимость допплеровской интерференции усреднением шума.
-%
-%   [3] BER-пол: на быстрых каналах BER также выходит на плато при большом
-%       SNR из-за ICI (даже идеальный эквалайзер по диагональному каналу).
-%
-%   [4] ICI-aware шум: если оценщику известна доля ICI, эффективное SNR
-%       для регуляризации берётся с учётом ICI (sigma^2 = sigma_W^2+sigma_ICI^2),
-%       что немного улучшает согласованные оценки (меньше перефильтрация).
-%
+%   [1] SIR по сетке доплера и задержек.
+%   [2] NMSE оценок diag(C) и отношение энергий ICI/сигнал на тех же C.
+%   [3] BER с известной диагональю.
+%   [4] Контроль LS без шума с ICI и без неё.
+
 %   Источники:
 %     [К6] Oenen, Akan, Chaparro. Channel Estimation... (модель C[k,k'], ур.7-8).
 %     [К2/К7] 1D-LMMSE; [К8] 2D-Wiener; диагональный эталон NMSE - дайджест,
@@ -44,15 +33,11 @@ numReal = 3; if isfield(cfg,'numReal'), numReal=cfg.numReal; end
 nSym    = 150; if isfield(cfg,'nSymbolsAn'), nSym=cfg.nSymbolsAn; end
 cfg.nSymbols = nSym;
 cfg.continuousDelay = true;
-% RMS-задержка в ОТСЧЁТАХ (не секундах): cfg_default хранит cfg.tauRms=1e-6
-% как справочное значение; здесь берём сэмпловую меру, согласованную с
-% ковариационной моделью и channel_gen_tv.
-tauRms = 1;
-if isfield(cfg,'tauRmsSamples'), tauRms=cfg.tauRmsSamples; end
-cfg.tauRms = tauRms;
+tauRms = delay_samples(cfg);
+cfg.tauRmsSamples = tauRms;
 
 numPilots = cfg.numPilots;
-pilotIdx = 1:(N/numPilots):N;
+pilotIdx = comb_indices(N,numPilots);
 dataIdx  = setdiff(1:N, pilotIdx);
 tauRmsN = tauRms/N;
 
@@ -75,7 +60,7 @@ sirT = zeros(numel(fDgrid), numel(tauList));
 for fi=1:numel(fDgrid)
     row = zeros(1,numel(tauList));
     for ti=1:numel(tauList)
-        cc = cfg; cc.fDnorm = fDgrid(fi); cc.tauRms = tauList(ti);
+        cc = rmfield(cfg,intersect(fieldnames(cfg),{'tauRms','tauRmsSec'})); cc.fDnorm = fDgrid(fi); cc.tauRmsSamples = tauList(ti);
         C  = channel_gen_tv(cc);
         [sir,~,~] = calc_ici_sir(C);
         row(ti) = 10*log10(sir);
@@ -85,26 +70,34 @@ for fi=1:numel(fDgrid)
 end
 
 % ---------------------------------------------------------------------
-% [2] NMSE(SNR) оценщиков при разных fD - ошибка-пол из-за ICI
+% [2] NMSE(SNR) оценщиков при разных fD - оценка при наличии ICI
 % ---------------------------------------------------------------------
-fprintf('\n[2] NMSE(SNR) диагональных оценщиков: насыщение на ICI-поле\n');
+fprintf('\n[2] NMSE(SNR) диагональных оценщиков: с учётом ICI\n');
 methods = {'LS','lmmse1d','wiener2d'};
 nMet = numel(methods);
 nPts = numel(snrDb);
 nmseFl = zeros(nMet, nPts, numel(fDgrid));
-fDref = fDgrid( (fDgrid>=0.02) );  if isempty(fDref), fDref=fDgrid(1); end
-fidx  = find(fDgrid==min(fDref));
+invSir = zeros(size(fDgrid));
+controls = zeros(numel(fDgrid),2);
 for fi=1:numel(fDgrid)
     fD = fDgrid(fi);
     % Собираем NMSE по реализациям и SNR.
-    acc = zeros(nMet, nPts);
+    acc = zeros(nMet, nPts); ici=0; signal=0;
     for r=1:numReal
-        cc = cfg; cc.fDnorm = fD; cc.tauRms = tauRms;
+        cc = cfg; cc.fDnorm = fD; cc.tauRmsSamples = tauRms;
         [C, Hd, ip] = channel_gen_tv(cc);          % N x N x nSym, diagH, ICIpow
         Xd  = zeros(N, nSym);
         bTx = randi([0 1], numel(dataIdx)*k, nSym);
         Xd(dataIdx,:) = mod_map(bTx, M);
         [X, pI, Xp] = pilot_insert(Xd, numPilots, M, pilotIdx);
+        [~,piNow,psNow] = calc_ici_sir(C);
+        ici = ici + piNow; signal = signal + psNow;
+        Yref = {Hd.*X,channel_apply_ici(C,X,N,Ncp)};
+        for j=1:2
+            pilotLS = est_ls_pilot(Yref{j},Xp,pI);
+            Hls = interp_linear(pilotLS,pilotIdx,N,'hold');
+            controls(fi,j) = controls(fi,j) + calc_nmse(Hd(dataIdx,:),Hls(dataIdx,:))/numReal;
+        end
         for s=1:nPts
             EsN0 = 10^(snrDb(s)/10);
             Y = channel_apply_ici(C, X, N, Ncp, EsN0);
@@ -120,21 +113,20 @@ for fi=1:numel(fDgrid)
         end
     end
     nmseFl(:,:,fi) = acc/numReal;
-    if fi==fidx || true
-        fprintf(' fD=%.3f:', fD);
-        for m=1:nMet
-            fprintf('  %s: NMSE(16дБ)=%.2e', methods{m}, nmseFl(m,end,fi));
-        end
-        fprintf(' | 1/SIR=%.2e\n', 1/max(10^(sirT(fi,2)/10),eps));
+    invSir(fi) = ici/signal;
+    fprintf(' fD=%.3f, Es/N0=%g дБ, 1/SIR=%.3e',fD,snrDb(end),invSir(fi));
+    for m=1:nMet
+        fprintf('  %s NMSE=%.3e', methods{m}, nmseFl(m,end,fi));
     end
+    fprintf('\n');
     fprintf('  (LS NMSE по SNR: %s)\n', strjoin(arrayfun(@(x)sprintf('%.1e',x), ...
         nmseFl(1,:,fi),'UniformOutput',false),' '));
 end
 
 % ---------------------------------------------------------------------
-% [3] BER-пол на быстром канале (эквалайзер по диагональному каналу)
+% [3] BER на быстром канале (эквалайзер по диагональному каналу)
 % ---------------------------------------------------------------------
-fprintf('\n[3] BER(SNR) на быстрых каналах - BER-пол из-за ICI\n');
+fprintf('\n[3] BER(SNR) на быстрых каналах - BER из-за ICI\n');
 fprintf('       (идеальный эквалайзер по диагональному отклику, без оценки)\n');
 fDber = fDgrid;
 berFloor = zeros(numel(fDber), nPts);
@@ -142,7 +134,7 @@ for fi=1:numel(fDber)
     fD = fDber(fi);
     accB = zeros(1, nPts);
     for r=1:numReal
-        cc = cfg; cc.fDnorm = fD; cc.tauRms = tauRms;
+        cc = cfg; cc.fDnorm = fD; cc.tauRmsSamples = tauRms;
         [C, Hd, ~] = channel_gen_tv(cc);
         Xd = zeros(N, nSym);
         bTx = randi([0 1], numel(dataIdx)*k, nSym);
@@ -159,53 +151,43 @@ for fi=1:numel(fDber)
         end
     end
     berFloor(fi,:) = accB/numReal;
-    fprintf(' fD=%.3f: BER(0дБ)=%.2e  BER(16дБ)=%.2e\n', fD, berFloor(fi,1), berFloor(fi,end));
+    fprintf(' fD=%.3f: BER(%g дБ)=%.2e  BER(%g дБ)=%.2e\n', fD, snrDb(1),berFloor(fi,1),snrDb(end),berFloor(fi,end));
 end
 
 % ---------------------------------------------------------------------
-% [4] Предел усреднения шума: NMSE-пол оценщиков против ICI-границы 1/SIR
-% ---------------------------------------------------------------------
-fprintf('\n[4] Предел: NMSE-пол@16дБ vs ICI-граница 1/SIR (нельзя подавить уср. шума)\n');
-fprintf('  fDnorm | 1/SIR   | LS_пол  | LS/граница | 2D_пол  | 2D/граница\n');
+fprintf('\n[4] Без шума: fDnorm | ICI/сигнал | NMSE LS без ICI | NMSE LS с ICI\n');
 for fi=1:numel(fDgrid)
-    invSir = 1/max(10^(sirT(fi,2)/10),eps);
-    lsFl   = nmseFl(1,end,fi);
-    w2Fl   = nmseFl(3,end,fi);
-    fprintf(' %5.3f | %6.1e | %6.1e | %7.1f | %6.1e | %7.1f\n', ...
-        fDgrid(fi), invSir, lsFl, lsFl/max(invSir,eps), w2Fl, w2Fl/max(invSir,eps));
+    fprintf('%g | %.4g | %.4g | %.4g\n',fDgrid(fi),invSir(fi),controls(fi,:));
 end
-fprintf('  Вывод: даже LS-пол ~ (0.5-6)x1/SIR на быстрых каналах; 2D-Wiener\n');
-fprintf('  снижает поле, но не устраняет ICI-пол (шум не убирается усреднением).\n');
 
-% ---------------------------------------------------------------------
 % Визуализация
 % ---------------------------------------------------------------------
 % [1] SIR vs fD.
 figure('Name','Этап 6: SIR из-за ICI');
 plot(fDgrid, sirT(:,2), 'b-o','LineWidth',1.4); grid on;
 xlabel('fDnorm (норм. допплер)'); ylabel('SIR, дБ');
-title('Этап 6: SIR(I CI) как функция допплера (tauRms=1)');
+title('Этап 6: SIR(ICI) как функция допплера (tauRms=1)');
 
 % [2] NMSE floor.
-figure('Name','Этап 6: NMSE-пол оценщиков');
+figure('Name','Этап 6: NMSE оценщиков');
 col = {'b','r','k'}; mk = {'o','s','^'};
 for m=1:nMet
     semilogy(snrDb, squeeze(nmseFl(m,:,end)), [col{m} '-' mk{m}],'LineWidth',1.3); hold on;
 end
 grid on; xlabel('Es/N0, дБ'); ylabel('NMSE (диаг. канал)');
-yl = ylim; ylim([min(1e-4,yl(1)) 1]);
-title(sprintf('Этап 6: NMSE-пол (fD=%.3f, 1/SIR=%.1e)', fDgrid(end), ...
-    1/max(10^(sirT(end,2)/10),eps)));
+
+title(sprintf('Этап 6: NMSE (fD=%.3f, 1/SIR=%.1e)', fDgrid(end), ...
+    invSir(end)));
 legend(methods,'Location','southwest');
 
 % [3] BER floor.
-figure('Name','Этап 6: BER-пол');
+figure('Name','Этап 6: BER');
 berAwgn = ber_theory(snrDb,M);
 semilogy(snrDb, berAwgn,'k--','LineWidth',1.2); hold on;
 cm = lines(numel(fDber));
-lg = {'AWGN(теор)'};
+lg = {awgn_label(M)};
 for fi=1:numel(fDber)
-    semilogy(snrDb, berFloor(fi,:),[cm(fi,:) '-o'],'LineWidth',1.2); hold on;
+    semilogy(snrDb, berFloor(fi,:),'-o','Color',cm(fi,:),'LineWidth',1.2); hold on;
     lg{end+1} = sprintf('fD=%.3f', fDber(fi));
 end
 grid on; xlabel('Es/N0, дБ'); ylabel('BER');

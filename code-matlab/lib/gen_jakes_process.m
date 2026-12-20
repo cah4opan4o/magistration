@@ -1,71 +1,19 @@
-function z = gen_jakes_process(nSym, fDnorm, nOver)
-%GEN_JAKES_PROCESS  Комплексный гауссов процесс с точной J0-корреляцией.
-%
-%   z = gen_jakes_process(nSym, fDnorm, nOver)
-%
-%   Входы:
-%     nSym   - требуемое число отсчётов процесса.
-%     fDnorm - нормированный допплер f_Dmax*T_sym (0 < fDnorm < 0.5).
-%     nOver  - кратность дополнения блока для снижения циклических наложений
-%              (по умолчанию 4).
-%
-%   Выход:
-%     z - комплексный вектор длины nSym, CN(0,1)-подобный (E|z|^2 ~ 1),
-%         с автокорреляцией r[d] = J0(2*pi*fDnorm*d) (Jakes).
-%
-%   Метод:
-%     Спектральный (формирующий фильтр в частотной области). Классический
-%     спектр мощности Допплера Jakes:
-%         S(f) ~ 1/sqrt(1 - (f/f_Dnorm)^2),  |f| <= f_Dnorm, иначе 0.
-%     Преобразование Фурье J0(2*pi*fDnorm*d) равно именно такому спектру,
-%     поэтому пропускание белого гауссова шума через фильтр с АЧХ sqrt(S)
-%     даёт процесс с точной J0-автокорреляцией.
-%
-%   Реализация:
-%     - Работаем на удлиннённом блоке Nfft = nOver*nSym для ослабления
-%       эффектов циклической свёртки на краях.
-%     - Генерируем комплексный белый гауссов шум w~CN(0,1).
-%     - Умножаем его DFT на sqrt(S_k).
-%     - IDFT, берём центральные/первый блок и нормируем на E|z|^2 = 1.
-%
-%   Источники:
-%     - J0-корреляция и Jakes-спектр: [К3 ур.(47)], [К7 ур.(18)].
-%
-%   Пример:
-%     z = gen_jakes_process(1000, 0.01);
-
-if nargin < 3 || isempty(nOver), nOver = 4; end
-
-Nfft = nOver * nSym;                       % длина рабочего блока
-
-% Частотная сетка (нормированных частот в циклах на отсчёт).
-% Симметричная относительно DC: индекс k имеет частоту k/Nfft для k<=Nfft/2
-% и (k-Nfft)/Nfft для k>Nfft/2. (Сдвиг через floor(Nfft/2) давал бы
-% знакопеременную автокорреляцию во времени - баг фиксирован.)
-kb   = 0:Nfft-1;
-kb   = kb - (kb > Nfft/2) * Nfft;
-fvec = kb / Nfft;                                % диапазон [-0.5, 0.5]
-
-% Спектр мощности Jakes S(f) = 1/sqrt(1-(f/fD)^2) для |f|<=fD.
-S = zeros(1, Nfft);
-mask = abs(fvec) <= fDnorm;
-ratio = fvec(mask) / fDnorm;
-denom = sqrt(max(1 - ratio.^2, 1e-6));      % защита от деления на ~0
-S(mask) = 1 ./ denom;
-
-% Комплексный белый гауссов шум w ~ CN(0,1).
-w = (randn(1, Nfft) + 1j*randn(1, Nfft)) / sqrt(2);
-
-% Формирование в спектральной области и переход ко времени.
-Wf = fft(w);
-Zf = Wf .* sqrt(S);                          % АЧХ фильтра = sqrt(S)
-zB = ifft(Zf);                               % временной процесс
-
-% Нормировка на единичную мощность.
-zB = zB / sqrt(mean(abs(zB).^2));
-
-% Выбор первых nSym отсчётов (после установки беззначимых краёв).
-z = zB(1:nSym).';
-z = z / sqrt(mean(abs(z).^2));               % повторная нормировка выбранного блока
-
+function z = gen_jakes_process(nSym,fDnorm,nOver,nOsc)
+%GEN_JAKES_PROCESS Сумма синусоид со случайными фазами, столбец nSym x 1.
+% Угол равномерен в каждой из nOsc страт [0,pi]. Усреднение по углам
+% даёт J0(2*pi*fDnorm*lag). Мощность равна 1 по ансамблю, не по кадру.
+% Третий параметр сохраняет совместимость, по умолчанию 4 группы по 6.
+if nargin<3 || isempty(nOver), nOver=4; end
+if nargin<4, nOsc=6*nOver; end
+validateattributes(nOsc,{'numeric'},{'scalar','positive','integer'});
+validateattributes(nSym,{'numeric'},{'scalar','positive','integer'});
+validateattributes(fDnorm,{'numeric'},{'scalar','real','>=',0,'<',0.5});
+theta = pi*((0:nOsc-1)+rand(1,nOsc))/nOsc;
+omega = 2*pi*fDnorm*cos(theta);
+weights = exp(2i*pi*rand(nOsc,1))/sqrt(nOsc);
+z = complex(zeros(nSym,1));
+for first = 1:4096:nSym
+    idx = first:min(first+4095,nSym);
+    z(idx) = exp(1i*((idx-1).'*omega))*weights;
+end
 end

@@ -8,7 +8,7 @@
 во вред.
 
 - Файл реализации: `code-matlab/interpolation/interp_spline.m`
-- Формулы: К7 Program 6.3, К9 ур.(37)
+- Формулы: К7 Program 6.3, дайджест (37), К7, программа 6.3
 - edgeRule: `'hold'` или `'linear'`
 
 ## Содержание

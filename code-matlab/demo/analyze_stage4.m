@@ -36,11 +36,11 @@ if isfield(cfg,'NPlist'), numPilotsList = cfg.NPlist; end
 winList = [0 1 2 3];
 if isfield(cfg,'winList'), winList = cfg.winList; end
 
-tauRms = 1; if isfield(cfg,'tauRms'), tauRms=cfg.tauRms; end
+tauRms = delay_samples(cfg);
 tauRmsNorm = tauRms/N;
 cfg.continuousDelay = true;
 cfg.nSymbols = nSym;
-cfg.tauRms   = tauRms;
+cfg.tauRmsSamples   = tauRms;
 
 % Сетка numPilots требуется делить N.
 numPilotsList = numPilotsList(mod(N,numPilotsList)==0);

@@ -48,16 +48,12 @@ nSym    = 200; if isfield(cfg,'nSymbolsAn'), nSym=cfg.nSymbolsAn; end
 cfg.nSymbols = nSym;
 
 fDtrue = cfg.fDnorm;             % истинный нормированный допплер
-% RMS-задержка в ОТСЧЁТАХ (не в секундах!). cfg_default хранит cfg.tauRms=1e-6
-% как справочное значение в секундах; здесь берём сэмпловую меру (tauRms=1),
-% согласованную с channel_gen_fading(continuousDelay) и моделями ковариации.
-tauRms = 1;
-if isfield(cfg,'tauRmsSamples'), tauRms=cfg.tauRmsSamples; end
-cfg.tauRms   = tauRms;           % в отсчётах, для channel_gen_fading
+tauRms = delay_samples(cfg);
+cfg.tauRmsSamples   = tauRms;           % в отсчётах, для channel_gen_fading
 cfg.continuousDelay = true;
 
 numPilots = cfg.numPilots;
-pilotIdx = 1:(N/numPilots):N;
+pilotIdx = comb_indices(N,numPilots);
 dataIdx  = setdiff(1:N, pilotIdx);
 tauRmsNorm = tauRms / N;
 
@@ -93,74 +89,35 @@ fprintf('  пилотов=%d, реализаций=%d, символов=%d, EsN0
 fprintf('\n[A] Чувствительность к mismatch (EsN0=%d дБ, Np=%d)\n', snrRefDb, numPilots);
 EsN0 = 10^(snrRefDb/10);
 
-% A1: mismatch по fD для 2D-Wiener (проектный fD = gF*fDtrue).
-fprintf('  [A1] 2D-Wiener: проектный fD = gF*fDtrue (tau согласована)\n');
-fprintf('  согласованный случай (gF=1): NMSE(2D) = ... (базовый уровень)\n');
-% Согласованная база (gF=1) - один раз.
+% Парные сравнения на общих каналах и шумах.
 cfg.fDnorm = fDtrue;
-nmBase = 0;
+errs = zeros(numReal,numel(gFlist)+numel(gTlist));
 for r=1:numReal
-    H  = channel_gen_fading(cfg);
-    w  = (randn(numPilots,nSym)+1j*randn(numPilots,nSym))/sqrt(2*EsN0);
-    Hp = H(pilotIdx,:)+w;
-    Hm = est_2d_wiener(Hp,pilotIdx,fDtrue,tauRmsNorm,EsN0,'targetIdx',(1:N).','winTime',2);
-    nmBase = nmBase + calc_nmse(H(dataIdx,:),Hm(dataIdx,:));
+    H = channel_gen_fading(cfg);
+    Hp = H(pilotIdx,:)+(randn(numPilots,nSym)+1i*randn(numPilots,nSym))/sqrt(2*EsN0);
+    for j=1:numel(gFlist)
+        Hx = est_2d_wiener(Hp,pilotIdx,gFlist(j)*fDtrue,tauRmsNorm,EsN0,'targetIdx',dataIdx,'winTime',2);
+        errs(r,j) = calc_nmse(H(dataIdx,:),Hx);
+    end
+    for j=1:numel(gTlist)
+        Hx = est_lmmse(Hp,pilotIdx,dataIdx,gTlist(j)*tauRmsNorm,EsN0,1);
+        errs(r,numel(gFlist)+j) = calc_nmse(H(dataIdx,:),Hx);
+    end
 end
-nmBase = nmBase/numReal;
-fprintf('       gF | NMSE(mismatch) | деградация(mis/matched)\n');
-for i=1:numel(gFlist)
-    gF = gFlist(i);
-    if gF == 1
-        fprintf('       %.0f | %9.2e |        1.00\n', gF, nmBase);
-        continue;
+baseIdx = [ones(size(gFlist)),repmat(numel(gFlist)+1,size(gTlist))];
+fprintf('gF затем gT | NMSE | отношение средних | средняя парная разность +/- 95%% ДИ\n');
+factors = [gFlist gTlist];
+for j=1:size(errs,2)
+    ref = errs(:,baseIdx(j)); delta = errs(:,j)-ref;
+    halfWidth = NaN;
+    if numReal>1
+        z = betaincinv(0.05,(numReal-1)/2,0.5);
+        halfWidth = sqrt((numReal-1)*(1/z-1))*std(delta)/sqrt(numReal);
     end
-    nm_mis=0;
-    for r=1:numReal
-        cfg.fDnorm = fDtrue;
-        H  = channel_gen_fading(cfg);
-        w  = (randn(numPilots,nSym)+1j*randn(numPilots,nSym))/sqrt(2*EsN0);
-        Hp = H(pilotIdx,:)+w;
-        Hx = est_2d_wiener(Hp,pilotIdx,gF*fDtrue,tauRmsNorm,EsN0,'targetIdx',(1:N).','winTime',2);
-        nm_mis = nm_mis + calc_nmse(H(dataIdx,:),Hx(dataIdx,:));
-    end
-    nm_mis = nm_mis/numReal;
-    fprintf('       %.0f | %9.2e | %8.2f\n', gF, nm_mis, nm_mis/nmBase);
+    fprintf('%g | %.4g | %.4g | %.4g +/- %.4g\n',factors(j),mean(errs(:,j)), ...
+        mean(errs(:,j))/mean(ref),mean(delta),halfWidth);
 end
 
-% A2: mismatch по tau для LMMSE (проектный tau = gT*tau_true, fD не участвует).
-fprintf('  [A2] 1D-LMMSE: проектный tau_rms = gT*tau_true (fD не участвует)\n');
-% Согласованная база (gT=1) - один раз.
-cfg.fDnorm = fDtrue;
-nmBaseL = 0;
-for r=1:numReal
-    H  = channel_gen_fading(cfg);
-    w  = (randn(numPilots,nSym)+1j*randn(numPilots,nSym))/sqrt(2*EsN0);
-    Hp = H(pilotIdx,:)+w;
-    Hm = est_lmmse(Hp,pilotIdx,(1:N).',tauRmsNorm,EsN0,1);
-    nmBaseL = nmBaseL + calc_nmse(H(dataIdx,:),Hm(dataIdx,:));
-end
-nmBaseL = nmBaseL/numReal;
-fprintf('       gT | NMSE(mismatch) | деградация(mis/matched)\n');
-for j=1:numel(gTlist)
-    gT = gTlist(j);
-    if gT == 1
-        fprintf('       %.0f | %9.2e |        1.00\n', gT, nmBaseL);
-        continue;
-    end
-    nm_mis=0;
-    for r=1:numReal
-        cfg.fDnorm = fDtrue;
-        H  = channel_gen_fading(cfg);
-        w  = (randn(numPilots,nSym)+1j*randn(numPilots,nSym))/sqrt(2*EsN0);
-        Hp = H(pilotIdx,:)+w;
-        Hx = est_lmmse(Hp,pilotIdx,(1:N).',gT*tauRmsNorm,EsN0,1);
-        nm_mis = nm_mis + calc_nmse(H(dataIdx,:),Hx(dataIdx,:));
-    end
-    nm_mis = nm_mis/numReal;
-    fprintf('       %.0f | %9.2e | %8.2f\n', gT, nm_mis, nm_mis/nmBaseL);
-end
-
-% ---------------------------------------------------------------------
 % B. Робастность к изменению fDtrue за НЕИЗМЕННЫЙ дизайн (робастный FIR)
 % ---------------------------------------------------------------------
 % Ключевое свойство робастного оценщика [К3]: NMSE ограничена (не растёт
@@ -174,17 +131,17 @@ end
 %   lmmse1d       - чисто частотный 1D-LMMSE (контроль; временная обработка
 %                   отсутствует).
 fprintf('\n[B] Робастность к fDtrue при фиксированном дизайне (EsN0=%d дБ)\n', snrRefDb);
-fprintf('    design: fDproj=%.3f, tauProj=%.2f*T, LFIR=%d, K0=%d\n', ...
+fprintf('    design: fDproj=%.3f, tauProj=%.2f*T (при явном K0 не используется), LFIR=%d, K0=%d\n', ...
     fDproj, tauProjNorm*N, LFIR, K0);
 
 fDlistB = [0.001 0.005 0.01 0.02 0.04 0.07];
-fprintf('    fDtrue | NMSE(robFIR) | NMSE(2dW-оракул) | NMSE(1dLMMSE)\n');
+fprintf('    fDtrue | NMSE(robFIR) | NMSE(2dW-оракул) | NMSE(1dLMMSE) | FIR после LMMSE(2 tau) | FIR после linear\n');
 nmseRob   = zeros(numel(fDlistB),1);
 nmseOracl = zeros(numel(fDlistB),1);
 nmseLmm   = zeros(numel(fDlistB),1);
 for fi=1:numel(fDlistB)
     fDt = fDlistB(fi);
-    nR=0; nO=0; nL=0;
+    nR=0; nO=0; nL=0; nMismatch=0; nLinear=0;
     for r=1:numReal
         cfg.fDnorm = fDt;
         H = channel_gen_fading(cfg);
@@ -192,6 +149,12 @@ for fi=1:numel(fDlistB)
         Hp = H(pilotIdx,:)+w;
         Href = est_lmmse(Hp,pilotIdx,(1:N).',tauRmsNorm,EsN0,1);
         Hr = est_robust_fir(Href, fDproj, tauProjNorm, EsN0, 'LFIR', LFIR, 'K0', K0);
+        Hwrong = est_lmmse(Hp,pilotIdx,(1:N).',2*tauRmsNorm,EsN0,1);
+        Hlinear = interp_linear(Hp,pilotIdx,N,'hold');
+        Hmis = est_robust_fir(Hwrong,fDproj,tauProjNorm,EsN0,'LFIR',LFIR,'K0',K0);
+        Hlin = est_robust_fir(Hlinear,fDproj,tauProjNorm,EsN0,'LFIR',LFIR,'K0',K0);
+        nMismatch=nMismatch+calc_nmse(H(dataIdx,:),Hmis(dataIdx,:));
+        nLinear=nLinear+calc_nmse(H(dataIdx,:),Hlin(dataIdx,:));
         Ho = est_2d_wiener(Hp,pilotIdx,fDt,tauRmsNorm,EsN0,'targetIdx',(1:N).','winTime',2);
         Hl = est_lmmse(Hp,pilotIdx,(1:N).',tauRmsNorm,EsN0,1);
         nR=nR+calc_nmse(H(dataIdx,:),Hr(dataIdx,:));
@@ -199,7 +162,7 @@ for fi=1:numel(fDlistB)
         nL=nL+calc_nmse(H(dataIdx,:),Hl(dataIdx,:));
     end
     nmseRob(fi)=nR/numReal; nmseOracl(fi)=nO/numReal; nmseLmm(fi)=nL/numReal;
-    fprintf('     %5.3f | %9.2e | %9.2e | %9.2e\n', fDt, nmseRob(fi), nmseOracl(fi), nmseLmm(fi));
+    fprintf('     %5.3f | %9.2e | %9.2e | %9.2e | %9.2e | %9.2e\n', fDt, nmseRob(fi), nmseOracl(fi), nmseLmm(fi),nMismatch/numReal,nLinear/numReal);
 end
 
 % ---------------------------------------------------------------------
@@ -229,7 +192,7 @@ for r=1:numReal
 
         Hr1 = est_robust_fir(Href, fDproj, tauProjNorm, EsN0s, 'LFIR', LFIR, 'K0', K0);
         Hr2 = est_2d_wiener(Hp,pilotIdx,fDtrue,tauRmsNorm,EsN0s,'targetIdx',(1:N).','winTime',2);
-        Hr3 = est_robust_fir(Href, min(0.5,0.08), 5*tauRmsNorm, EsN0s, 'LFIR', LFIR, 'K0', K0);
+        Hr3 = est_robust_fir(Href, 0.08, tauProjNorm, EsN0s, 'LFIR', LFIR, 'K0', K0);
         Hess = {Hr1,Hr2,Hr3};
         for m=1:nMet
             Hest = Hess{m};
@@ -238,15 +201,7 @@ for r=1:numReal
                 Xhat=equalize_mmse(Y(dataIdx,:),Hest(dataIdx,:),1/EsN0s);
             else
                 Xhat=equalize_zf(Y(dataIdx,:),Hest(dataIdx,:));
-% D: блок-тренинг, робастность к fDtrue.
-figure('Name','Этап 5: блок-тренинг робастность');
-semilogy(fDlistB,nmseD,'r-o','LineWidth',1.5); hold on;
-semilogy(fDlistB,nmseLS,'k--s','LineWidth',1.3); hold on;
-grid on; xlabel('fDtrue (норм. допплер)'); ylabel('NMSE');
-title(sprintf('Этап 5: блок-тренинг, фикс. дизайн fDproj=%.3f, EsN0=%d дБ',fDproj,snrRefDb));
-legend({'robust FIR (пост. дизайн)','LS (без фильтрации)'},'Location','northwest');
-
-end
+            end
             bRx=demod_map(Xhat,M);
             [~,ne,nb]=calc_ber(bTx,bRx);
             acc(m,1,s)=acc(m,1,s)+ne; acc(m,2,s)=acc(m,2,s)+nb;
@@ -273,7 +228,7 @@ end
 % но не «взрывается». Это и есть выигрыш по сравнению с LS и цена (некое
 % ухудшение против «оракула», знающего точные стат.).
 fprintf('\n[D] Блочный тренинг: робастный FIR при фиксированном дизайне\n');
-fprintf('    design: fDproj=%.3f, tauProj=%.2f*T, LFIR=%d, K0=%d\n', fDproj, tauProjNorm*N, LFIR, K0);
+fprintf('    design: fDproj=%.3f, tauProj=%.2f*T (при явном K0 не используется), LFIR=%d, K0=%d\n', fDproj, tauProjNorm*N, LFIR, K0);
 nmseD = zeros(numel(fDlistB),1);
 nmseLS= zeros(numel(fDlistB),1);
 numRealD = 10;                   % больше реализаций для стабильности NMSE
@@ -307,7 +262,7 @@ semilogy(fDlistB,nmseOracl,'b-d','LineWidth',1.4); hold on;
 semilogy(fDlistB,nmseLmm,'k-s','LineWidth',1.4); hold on;
 grid on; xlabel('fDtrue (норм. допплер)'); ylabel('NMSE');
 title(sprintf('Этап 5: фиксированный дизайн (fDproj=%.3f), EsN0=%d дБ',fDproj,snrRefDb));
-legend({'robustFIR (пост. дизайн)','2D-Wiener (оракул)','1D-LMMSE'},'Location','northwest');
+legend({'LMMSE + FIR','2D-Wiener (оракул)','1D-LMMSE'},'Location','northwest');
 
 % C: NMSE и BER по SNR.
 figure('Name','Этап 5: NMSE по SNR');
@@ -325,7 +280,7 @@ for m=1:nMet
     semilogy(snrDb,berC(m,:),[col{m} '-' mk{m}],'LineWidth',1.3); hold on;
 end
 grid on; xlabel('Es/N0, дБ'); ylabel('BER');
-legend([{'AWGN(теор)'},methodsC],'Location','southwest');
+legend([{awgn_label(M)},methodsC],'Location','southwest');
 
 % D: блок-тренинг, робастность к fDtrue.
 figure('Name','Этап 5: блок-тренинг робастность');

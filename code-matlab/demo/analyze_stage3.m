@@ -44,7 +44,7 @@ methods = {'linear','spline','dft'};
 % ------------------------------------------------------------------
 fprintf('=== A. NMSE(SNR): linear/spline/dft, Np=16, tau=1 ===\n');
 cfgA = cfg0; cfgA.nSymbols = nSymbols; cfgA.continuousDelay = true;
-cfgA.tauRms = 1; cfgA.numPaths = 6; cfgA.numPilots = 16;
+cfgA.tauRmsSamples = 1; cfgA.numPaths = 6; cfgA.numPilots = 16;
 NpA = cfgA.numPilots; Lp = N/NpA;
 pA = 1:Lp:N;
 dA = setdiff(1:N, pA); om = true(numel(dA),1);
@@ -73,7 +73,7 @@ npSet = [8 16 32];
 EsB = 10^(10/10);
 nmseB = zeros(numel(npSet), 3);   % [np][method]
 cfgB = cfg0; cfgB.nSymbols = nSymbols; cfgB.continuousDelay = true;
-cfgB.tauRms = 1; cfgB.numPaths = 6;
+cfgB.tauRmsSamples = 1; cfgB.numPaths = 6;
 for vi = 1:numel(npSet)
     np = npSet(vi); LpB = N/np; pB = 1:LpB:N; dB = setdiff(1:N,pB);
     omB = true(numel(dB),1);
@@ -103,7 +103,7 @@ cfgC.numPaths = 6; cfgC.numPilots = 16;
 pC = 1:4:N; dC = setdiff(1:N,pC); omC = true(numel(dC),1);
 EsC = 10^(10/10);
 for vi = 1:numel(trSet)
-    cfgC.tauRms = trSet(vi);
+    cfgC.tauRmsSamples = trSet(vi);
     for r = 1:numReal
         H = channel_gen_fading(cfgC);
         Hls = H(pC,:) + (randn(16,nSymbols)+1j*randn(16,nSymbols))/sqrt(2*EsC);
@@ -124,7 +124,7 @@ end
 fprintf('=== D. NMSE FIR-интерполяции от Lfir (Np=16, SNR=10dB) ===\n');
 EsD = 10^(10/10);
 cfgD = cfg0; cfgD.nSymbols = nSymbols; cfgD.continuousDelay = true;
-cfgD.tauRms = 1; cfgD.numPaths = 6; cfgD.numPilots = 16;
+cfgD.tauRmsSamples = 1; cfgD.numPaths = 6; cfgD.numPilots = 16;
 pD = 1:4:N; dD = setdiff(1:N,pD); omD = true(numel(dD),1);
 LfirSet = [5 9 17 33 65];
 nmseD = zeros(numel(LfirSet), 1);

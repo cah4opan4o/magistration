@@ -7,7 +7,7 @@ function run_stage2(varargin)
 %   Сравнение оценщиков канала в многолучевом Rayleigh-канале
 %   (непрерывный экспоненциальный PDP, согласованный с ковариацией LMMSE):
 %     Пилотная (comb) схема, 12.5% пилотов:
-%       - LS на пилотах + линейная интерполяция    (К9 ур.(17))  [Этап 1]
+%       - LS на пилотах + линейная интерполяция    (дайджест (17), К9 (18))  [Этап 1]
 %       - LS + линейная + DFT-отсечение            (К7 ур.(33))  [Этап 1]
 %       - comb-LMMSE (ковариационный вес на пилотах) (К7 P6.2,
 %         К2 ур.(22)-(23))                                       [Этап 2]
@@ -68,8 +68,7 @@ if isfield(cfg, 'numReal'), numReal = cfg.numReal; end
 if ~isfield(cfg, 'continuousDelay') || isempty(cfg.continuousDelay)
     cfg.continuousDelay = true;
 end
-tauRms = 1;
-if isfield(cfg, 'tauRms'), tauRms = cfg.tauRms; end
+tauRms = delay_samples(cfg);
 tauRmsNorm = tauRms / N;             % нормированная RMS задержка для LMMSE
 
 % Пилотная схема (comb, 12.5%: проверка на охват).
@@ -112,7 +111,7 @@ nmseLm   = zeros(1, nPts);
 nmseSvd  = zeros(1, nPts);
 nmseFull = zeros(1, nPts);
 nmseSvdFull = zeros(1, nPts);
-svdProfile = [];      % NMSE по рангу p (pilot-only), последняя реализация
+svdProfile = zeros(numel(snrDb),numPilots);      % NMSE по рангу p (pilot-only), среднее по реализациям
 nmseHist = [];
 
 idxPlot = ceil(nPts/3);
@@ -142,8 +141,8 @@ for r = 1:numReal
         Hp    = est_ls_pilot(Y, Xp, pilotIdx);                  % LS на пилотах
         Hlin  = interp_linear(Hp, pilotIdx, N, 'hold');          % LS+linear
         Hdft  = est_dft_trunc(Hlin, Ncp);                        % +DFT-отсечение
-        Hlm   = est_lmmse(Hp, pilotIdx, dataIdx, tauRmsNorm, EsN0, beta); % comb-LMMSE
-        HsvP  = est_lmmse_svd(Hp, Rpp, svdRank, EsN0, beta);     % pilot-only SVD
+        Hlm   = est_lmmse(Hp, pilotIdx, dataIdx, tauRmsNorm, EsN0, 1); % comb-LMMSE
+        HsvP  = est_lmmse_svd(Hp, Rpp, svdRank, EsN0, 1);     % pilot-only SVD
         Hsv   = interp_linear(HsvP, pilotIdx, N, 'hold');        % SVD+interp
 
         % --- Full-эталон (NMSE, все тоны как известные refs) ---------
@@ -184,13 +183,11 @@ for r = 1:numReal
             end
         end
 
-        % Профиль по рангу (pilot-only SVD) на последней реализации.
-        if r == numReal
-            for pr = 1:numPilots
-                Hp_s = est_lmmse_svd(Hp, Rpp, pr, EsN0, 1);
-                Hsv_s = interp_linear(Hp_s, pilotIdx, N, 'hold');
-                svdProfile(s, pr) = calc_nmse(Htrue(dataIdx,:), Hsv_s(dataIdx,:), omegaMask);
-            end
+        for pr = 1:numPilots
+            Hp_s = est_lmmse_svd(Hp,Rpp,pr,EsN0,1);
+            Hsv_s = interp_linear(Hp_s,pilotIdx,N,'hold');
+            svdProfile(s,pr) = svdProfile(s,pr) + ...
+                calc_nmse(Htrue(dataIdx,:),Hsv_s(dataIdx,:),omegaMask)/numReal;
         end
 
         % Созвездия для графика (первая реализация, средняя точка SNR).
@@ -261,7 +258,7 @@ figure('Name', 'Этап 2: BER');
 semilogy(snrDb, berAwgn, 'k--', 'LineWidth', 1.1); hold on;
 semilogy(snrDb, berLin, 'b-o', snrDb, berDft, 'm-s', snrDb, berLm, 'r-^', snrDb, berSvd, 'g-d'); grid on;
 xlabel('Es/N0, дБ'); ylabel('BER'); title('BER в многолучевом канале (Этап 2)');
-legend('AWGN (теор.)','LS+linear','LS+linear+DFT','LMMSE (comb)','SVD-LMMSE (pilot)','Location','southwest');
+legend(awgn_label(M),'LS+linear','LS+linear+DFT','LMMSE (comb)','SVD-LMMSE (pilot)','Location','southwest');
 
 % 5.4 Созвездия.
 figure('Name', 'Этап 2: созвездия');

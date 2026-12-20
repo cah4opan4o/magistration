@@ -14,7 +14,7 @@ function Hfull = interp_linear(Hp, pilotIdx, N, edgeRule)
 %   Выход:
 %     Hfull - полный частотный отклик канала, N x Lsym.
 %
-%   Формула (К9 ур.(17)):
+%   Формула (дайджест (17), К9 (18)):
 %     Hhat[k] = Hhat_LS[kj] + (k-kj)/(k_{j+1}-kj) * (Hhat_LS[k_{j+1}] - Hhat_LS[kj]),
 %     kj <= k <= k_{j+1}.
 %

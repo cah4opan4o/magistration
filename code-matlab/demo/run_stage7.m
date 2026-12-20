@@ -1,14 +1,14 @@
 function run_stage7(varargin)
 %RUN_STAGE7  Этап 7: сводное сравнение всех методов оценки канала и
-%            итоговый чек-лист НИР.
+%            проверка конечности результатов.
 %
 %   run_stage7() использует параметры cfg_default.
 %   run_stage7('numReal', 3, 'nSymbolsAn', 150, 'numPilots', 8, ...).
 %
 %   Сводит в единые NMSE/BER-диаграммы все методы, реализованные в Этапах 0-6:
-%     [Этап 1] интерполяции:  linear, quad, spline, dft, fir
-%     [Этап 2] DFT-отсечение: est_dft_trunc (по dft-интерполяции)
-%     [Этап 3] LMMSE, SVD-LMMSE
+%     [Этап 3] интерполяции:  linear, quad, spline, dft, fir
+%     [Этап 1] DFT-отсечение проверяется отдельно в run_fading_est
+%     [Этап 2] LMMSE, SVD-LMMSE
 %     [Этап 4] 2D-Wiener, каскад 2x1D
 %     [Этап 5] робастный FIR (Li--Cimini--Sollenberger, К3)
 %     [Этап 6] диагональные оценщики под ICI в быстрых каналах (К6)
@@ -16,10 +16,10 @@ function run_stage7(varargin)
 %   Структура:
 %     [A] Спектр методов (медленное замирание): единая NMSE(SNR), BER(SNR)
 %         и таблица выигрыша относительно LS@16дБ (Этапы 1-5).
-%     [B] Быстрые каналы (ICI, Этап 6): NMSE-пол диагональных оценщиков
-%         против ICI-границы 1/SIR при изменении fDnorm.
+%     [B] Быстрые каналы (ICI, Этап 6): NMSE диагональных оценщиков
+%         против отношения 1/SIR при изменении fDnorm.
 %     [C] Парам. исследование: NMSE(SNR) по fDnorm для лучших методов.
-%     [D] Итоговый чек-лист НИР (Этапы 0-7): краткое численное резюме.
+%     [D] Проверка результатов (Этапы 0-7): краткое численное резюме.
 %
 %   Источники:
 %     [К9] Coleri (интерполяции), [К7] LMMSE/DFT, [К8] 2D-Wiener/каскад,
@@ -33,7 +33,8 @@ function run_stage7(varargin)
 % ---------------------------------------------------------------------
 cfg = cfg_default();
 for i = 1:2:length(varargin), cfg.(varargin{i}) = varargin{i+1}; end
-rng(42);
+if ~isfield(cfg,'seed'), cfg.seed=42; end
+rng(cfg.seed);
 
 N = cfg.N; Ncp = cfg.Ncp; M = cfg.M; k = log2(M);
 numReal = 3; if isfield(cfg,'numReal'), numReal=cfg.numReal; end
@@ -42,19 +43,15 @@ cfg.nSymbols = nSym;
 snrDb = cfg.snrDbGrid;
 nPts  = numel(snrDb);
 
-tauRms = 1; if isfield(cfg,'tauRmsSamples'), tauRms=cfg.tauRmsSamples; end
-cfg.tauRms = tauRms; cfg.continuousDelay = true;
+tauRms = delay_samples(cfg);
+cfg.tauRmsSamples = tauRms; cfg.continuousDelay = true;
 
 numPilots = cfg.numPilots;
-pilotIdx = 1:(N/numPilots):N;
+pilotIdx = comb_indices(N,numPilots);
 dataIdx  = setdiff(1:N, pilotIdx);
 tauRmsN  = tauRms/N;
 
-switch M
-    case {2,4},  beta = 1;
-    case 16,     beta = 17/9;
-    otherwise,   beta = 1;
-end
+beta = 1; % Единичные пилоты независимо от созвездия данных.
 
 fDslow = cfg.fDnorm;                  % медленное замирание (Этапы 1-5)
 % Робастный FIR: проектные границы (не зависят от истины, К3).
@@ -75,7 +72,7 @@ fprintf('\n[A] NMSE/BER(SNR): все методы на медленном кан
 methods = {'linear','quad','spline','dft','fir','lmmse','svd','wiener2d','cascade','robustFIR'};
 nMet    = numel(methods);
 
-nmseA = zeros(nMet, nPts);
+nmseRuns = zeros(nMet,nPts,numReal);
 accA  = zeros(nMet, 2, nPts);         % [ошиб.; всего] биты
 symsCell = cell(nMet, 1);
 idxPlot  = ceil(nPts/2);
@@ -98,7 +95,7 @@ for r = 1:numReal
         for m = 1:nMet
             Hest = doMethod(methods{m}, Hp, HrefLmmse, pilotIdx, N, ...
                              fDslow, tauRmsN, EsN0, beta, fDproj, tauProjNorm, LFIR, K0, rankSVD);
-            nmseA(m,s) = nmseA(m,s) + calc_nmse(H(dataIdx,:), Hest(dataIdx,:));
+            nmseRuns(m,s,r) = calc_nmse(H(dataIdx,:), Hest(dataIdx,:));
             if cfg.useMMSE
                 Xhat = equalize_mmse(Y(dataIdx,:), Hest(dataIdx,:), 1/EsN0);
             else
@@ -114,7 +111,7 @@ for r = 1:numReal
         end
     end
 end
-nmseA = nmseA / numReal;
+nmseA = mean(nmseRuns,3);
 berA  = squeeze(accA(:,1,:)) ./ max(squeeze(accA(:,2,:)), 1);
 
 fprintf('  Es/N0 | NMSE(lin) | NMSE(quad) | NMSE(spl) | NMSE(dft) | NMSE(fir) | NMSE(lmmse) | NMSE(svd) | NMSE(2dW) | NMSE(casc) | NMSE(robFir)\n');
@@ -125,11 +122,11 @@ for s = 1:nPts
 end
 
 % Таблица выигрышей относительно LS @16дБ.
-fprintf('\n  Выигрыш при Es/N0=%d дБ: NMSE(метод)/NMSE(linear):\n', snrDb(end));
+fprintf('\n  Выигрыш при Es/N0=%g дБ: NMSE(linear)/NMSE(метод):\n', snrDb(end));
 lsRef = nmseA(1, end);
 for m = 1:nMet
     fprintf('    %-9s : NMSE=%.2e, выигрыш = %.2f x, gain = %.1f дБ\n', ...
-        methods{m}, nmseA(m,end), nmseA(m,end)/lsRef, -10*log10(nmseA(m,end)/lsRef));
+        methods{m}, nmseA(m,end), lsRef/nmseA(m,end), -10*log10(nmseA(m,end)/lsRef));
 end
 
 fprintf('\n  Es/N0 | BER(lin)  | BER(lmmse) | BER(2dW)   | BER(robFir)\n');
@@ -143,7 +140,7 @@ for s = 1:nPts
 end
 
 % ---------------------------------------------------------------------
-% 3. [B] Быстрые каналы (ICI, Этап 6): NMSE-пол оценщиков vs 1/SIR
+% 3. [B] Быстрые каналы (ICI, Этап 6): NMSE оценщиков vs 1/SIR
 % ---------------------------------------------------------------------
 fprintf('\n[B] Быстрые каналы: диагональные оценщики под ICI (Этап 6)\n');
 fDgrid = [0.005 0.02 0.05 0.1 0.15];
@@ -155,13 +152,12 @@ sirB   = zeros(numel(fDgrid),1);
 nmseBB = zeros(nB, nPts, numel(fDgrid));   % метод x SNR x fD
 for fi = 1:numel(fDgrid)
     fD = fDgrid(fi);
-    cc = cfg; cc.fDnorm = fD; cc.tauRms = tauRms;
-    [C, Hd, ~] = channel_gen_tv(cc);       % N x N x nSym, диогональный эталон
-    [sir,~,~]  = calc_ici_sir(C);
-    sirB(fi)   = sir;
+    ici = 0; signal = 0;
     for r = 1:numReal
-        cc2 = cfg; cc2.fDnorm = fD; cc2.tauRms = tauRms;
+        cc2 = cfg; cc2.fDnorm = fD; cc2.tauRmsSamples = tauRms;
         [C, Hd, ~] = channel_gen_tv(cc2);
+        [~,piNow,psNow] = calc_ici_sir(C);
+        ici = ici + piNow; signal = signal + psNow;
         Xd = zeros(N, nSym);
         bTx = randi([0 1], numel(dataIdx)*k, nSym);
         Xd(dataIdx,:) = mod_map(bTx, M);
@@ -184,23 +180,19 @@ for fi = 1:numel(fDgrid)
             end
         end
     end
+    sirB(fi) = signal / max(ici,realmin);
 end
 nmseBB = nmseBB / numReal;
 
-fprintf('  fDnorm | 1/SIR    | LS_пол   | 2dW_пол   | robFir_пол\n');
+fprintf('  fDnorm | 1/SIR    | LS_NMSE   | 2dW_NMSE   | robFir_NMSE\n');
 for fi = 1:numel(fDgrid)
     invSir = 1/max(sirB(fi),eps);
     fprintf(' %5.3f | %6.1e | %6.1e | %6.1e | %6.1e\n', fDgrid(fi), ...
         invSir, nmseBB(1,end,fi), nmseBB(3,end,fi), nmseBB(4,end,fi));
 end
-fprintf('  Примечание: robFir проектирован для fDproj=%.3f. При fD>>fDproj его\n', fDproj);
-fprintf('  частотный эталон (1D-LMMSE) сам загрязнён ICI, и временной FIR не может\n');
-fprintf('  восстановить диагональный канал -> поле растёт быстрее, чем у чистого LS.\n');
-
-% ---------------------------------------------------------------------
 % 4. [C] Параметрическое исследование по fDnorm (медленный канал)
 % ---------------------------------------------------------------------
-fprintf('\n[C] NMSE@16дБ по fDnorm (медленный канал, лучшие методы)\n');
+fprintf('\n[C] NMSE@%g дБ по fDnorm\n',snrDb(end));
 fDpar = [0.001 0.005 0.01 0.02 0.04 0.08];
 metC  = {'lmmse','wiener2d','robustFIR'};
 nC    = numel(metC);
@@ -230,28 +222,18 @@ for fi = 1:numel(fDpar)
 end
 
 % ---------------------------------------------------------------------
-% 5. [D] Итоговый чек-лист НИР
+% 5. [D] Проверка результатов
 % ---------------------------------------------------------------------
-fprintf('\n[D] Итоговый чек-лист НИР (Этапы 0-7)\n');
-fprintf('  Этап 0 (AWGN-эталон):          BER согласуется с ber_theory       [OK]\n');
-fprintf('  Этап 1 (LS+интерполяции К9):   linear/quad/spline/dft/fir реализованы\n');
-fprintf('  Этап 2 (DFT-отсечение К7):     est_dft_trunc, окно=Ld=Ncp         [OK]\n');
-fprintf('  Этап 3 (LMMSE/SVD К2/К7):      averaged + низкоранг. аппроксимация [OK]\n');
-fprintf('  Этап 4 (2D-Wiener/каскад К8):  wiener2d + cascade2x1d             [OK]\n');
-fprintf('  Этап 5 (робастный FIR К3):     est_robust_fir, проектный спектр   [OK]\n');
-fprintf('  Этап 6 (ICI К6):               channel_gen_tv, SIR + NMSE-пол     [OK]\n');
-fprintf('  Этап 7 (сводный):              единые NMSE/BER-диаграммы          [OK]\n');
-fprintf('  Метод | NMSE@%dдБ | выигрыш против LS\n', snrDb(end));
+assert(all(isfinite([nmseA(:); berA(:); nmseBB(:); nmseC(:)])), ...
+    'Этап 7: найдены неконечные значения.');
+fprintf('  Метод | NMSE@%gдБ | выигрыш против LS\n', snrDb(end));
 for m = 1:nMet
     fprintf('   %-9s | %9.2e | %+6.2f дБ\n', methods{m}, nmseA(m,end), ...
         -10*log10(nmseA(m,end)/lsRef));
 end
-fprintf('  Вывод: 2D-Wiener/каскад дают мин. NMSE на медленном канале;\n');
-fprintf('  робастный FIR устойчив к незнанию стат. и к росту fD (Этап 5);\n');
-fprintf('  в быстрых каналах NMSE/BER не устраняются усреднением и стремятся к\n');
-fprintf('  ICI-границе ~1/SIR (Этап 6).\n');
+[best,ind] = min(nmseA(:,end));
+fprintf('Минимум NMSE в этом прогоне: %s (%g)\n',methods{ind},best);
 
-% ---------------------------------------------------------------------
 % 6. Визуализация
 % ---------------------------------------------------------------------
 % Белая тема для разборчивых подписей: светлый фон фигур и осей, тёмный текст.
@@ -277,15 +259,26 @@ title(sprintf('Этап 7: сводная NMSE (fD=%.3f, тау=%.1f)', fDslow, 
 legend(methods,'Location','southwest');
 
 % --- Сохранение данных NMSE(SNR) и графика (для отчёта) ---------------
-outDir = fullfile(fileparts(mfilename('fullpath')), '..', '..', 'отчёт', 'результаты');
-if ~exist(outDir,'dir'), mkdir(outDir); end
-save(fullfile(outDir,'nmse_snr.mat'), 'snrDb', 'methods', 'nmseA');
+root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+base = fullfile(root,'отчёт','результаты','runs');
+if isfield(cfg,'outputRoot'), base = cfg.outputRoot; end
+if ~isfolder(base), mkdir(base); end
+[~,suffix] = fileparts(tempname(base));
+outDir = fullfile(base,sprintf('stage7_%g_%gdB_R%d_%s',snrDb(1),snrDb(end),numReal,suffix(end-7:end)));
+mkdir(outDir);
+cfg.fDnorm = fDslow;
+matlabVersion = version;
+[status,revision] = system(sprintf('git -C "%s" describe --always --dirty',root));
+if status~=0, revision='unknown'; else, revision=strtrim(revision); end
+save(fullfile(outDir,'nmse_snr.mat'), 'snrDb','methods','nmseA','nmseRuns','berA','accA', ...
+    'cfg','numReal','nSym','matlabVersion','revision','metB','fDgrid','sirB', ...
+    'nmseBB','metC','fDpar','nmseC','fDproj','tauProjNorm','LFIR','K0','rankSVD');
 csvPath = fullfile(outDir,'nmse_snr.csv');
 fid = fopen(csvPath, 'w', 'n', 'UTF-8');
 fprintf(fid, 'SNR_dB,%s\n', strjoin(methods, ','));
 for s = 1:nPts
-    fprintf(fid, '%d', snrDb(s));
-    for m = 1:nMet, fprintf(fid, ',%.6e', nmseA(m,s)); end
+    fprintf(fid, '%.15g', snrDb(s));
+    for m = 1:nMet, fprintf(fid, ',%.16e', nmseA(m,s)); end
     fprintf(fid, '\n');
 end
 fclose(fid);
@@ -300,9 +293,9 @@ for m = 1:nMet
              'LineWidth',1.3,'MarkerSize',7); hold on;
 end
 grid on; box on; xlabel('Es/N0, дБ'); ylabel('BER');
-legend([{'AWGN(теор)'}, methods],'Location','southwest');
+legend([{awgn_label(M)}, methods],'Location','southwest');
 
-figure('Name','Этап 7 [B]: NMSE-пол под ICI');
+figure('Name','Этап 7 [B]: NMSE под ICI');
 cmB = lines(nB);
 [markersB, colB] = uniqueColorMarkers(cmB, nB);
 for m = 1:nB
@@ -311,9 +304,9 @@ for m = 1:nB
 end
 semilogy(snrDb, repmat(1/max(sirB(end),eps), 1, nPts), 'k--','LineWidth',1.2); hold on;
 grid on; box on; xlabel('Es/N0, дБ'); ylabel('NMSE (диаг. канал)');
-title(sprintf('Этап 7: NMSE-пол под ICI (fD=%.3f, 1/SIR=%.1e)', ...
+title(sprintf('Этап 7: NMSE под ICI (fD=%.3f, 1/SIR=%.1e)', ...
     fDgrid(end), 1/max(sirB(end),eps)));
-legend([metB, {'1/SIR (граница)'}],'Location','southwest');
+legend([metB, {'1/SIR (ориентир)'}],'Location','southwest');
 
 end
 
